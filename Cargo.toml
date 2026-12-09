@@ -87,7 +87,7 @@ day-platform-android = "0.*"
 # Windows: passkeys through the platform WebAuthn API (webauthn.dll), the OS random source, and
 # the window the passkey dialog is owned by.
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Networking_WindowsWebServices",
     "Win32_Security_Cryptography",
