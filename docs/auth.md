@@ -196,6 +196,38 @@ account. On every other platform `apple::support()` is `Unsupported`; the web fo
 `Client::new(Provider::apple(), services_id)` with an `https://` redirect the app's server
 receives.
 
+#### The button
+
+Apple's guidelines ask an app that offers Sign in with Apple to show Apple's own button.
+`apple::sign_in_button(label, action)` is that button on iOS and macOS:
+[`ASAuthorizationAppleIDButton`](https://developer.apple.com/documentation/authenticationservices/asauthorizationappleidbutton),
+which draws Apple's logo and phrase in the person's language, as wide as the space it is given.
+Pressing it runs `action`, which usually calls `apple::sign_in`.
+
+```rust
+apple::sign_in_button(res::str::apple_sign_in(), move || {
+    day::task(async move {
+        let credential = apple::sign_in(SignInWithApple::new()).await;
+        // …
+    });
+})
+.label(apple::ButtonLabel::Continue)
+.style(apple::ButtonStyle::Black)
+```
+
+| Option | Values |
+| --- | --- |
+| `.label(..)` | `SignIn` ("Sign in with Apple", the default), `Continue`, `SignUp` |
+| `.style(..)` | `Automatic` (black in light mode, white in dark mode, the default), `Black`, `White`, `WhiteOutline` |
+
+Apple's button takes its phrase and style when it is created. An `Automatic` button follows the
+appearance the app has when the page is built, and keeps it until the page is built again.
+
+Everywhere else the button is a prominent Day button that shows `label`, so a page builds the
+same way on every platform. `apple::button_support()` says which one this build makes: `Native`
+on iOS and macOS, where the crate's `uikit` and `appkit` features carry the two renderers (`day
+build` turns on the one it needs), and `Unsupported` elsewhere.
+
 ### Google
 
 ```rust

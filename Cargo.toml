@@ -7,8 +7,8 @@ description = "Sign-in for Day apps: OAuth 2.0 and OpenID Connect through the sy
 repository = "https://github.com/daybrite/day-part-auth"
 license = "MPL-2.0"
 
-# An external Day Part (https://daybrite.dev/docs/reference/parts): a headless capability crate
-# with no UI Piece. Three layers, one crate:
+# An external Day Part (https://daybrite.dev/docs/reference/parts), with one Piece: the Sign in
+# with Apple button, Apple's own control on iOS and macOS. Three layers, one crate:
 #   1. the web auth session: the system's own sign-in browser, which returns the callback URL
 #      (ASWebAuthenticationSession, Custom Tabs, a popup on the web, the default browser plus a
 #      loopback listener on the desktops)
@@ -30,6 +30,11 @@ license = "MPL-2.0"
 [package.metadata.day]
 # Accept the pre-1.0 series; source compatibility between releases is not guaranteed.
 compat = "0.*"
+
+# Backends this crate carries a [features] entry for, so an app depends on it with a plain line
+# and `day` turns on the renderer for the backend it builds.
+[package.metadata.day.piece]
+backends = ["appkit", "gtk", "qt", "uikit", "material", "xaml", "arkui", "dom", "mock"]
 
 # Lint policy: Clippy's `pedantic` group is on, and CI treats every warning as an error
 # (`-D warnings`). The table matches the one in `day`.
@@ -64,6 +69,18 @@ default = []
 # Day Showcase sign in to without an account anywhere, and what the crate's own end-to-end
 # tests run against. Never for production.
 demo-provider = []
+# The Sign in with Apple button's native renderers (`apple::sign_in_button`). `day` unions
+# `<pkg>/<backend>` into an app build (`[package.metadata.day.piece]`); the other backends have
+# no renderer, and the button is a Day button there.
+uikit = ["dep:day-toolkit-uikit", "dep:objc2", "dep:objc2-ui-kit", "dep:block2"]
+appkit = ["dep:day-toolkit-appkit", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
+material = []
+gtk = []
+qt = []
+xaml = []
+arkui = []
+dom = []
+mock = []
 
 [dependencies]
 # `Support`, `Error`, and the callback tier the foreign arms answer through.
@@ -76,6 +93,17 @@ day-part-http = "0.*"
 # The oneshot behind every future here, and the scope a callback watch lives in.
 day-async = "0.*"
 day-reactive = "0.*"
+# The Sign in with Apple button: a piece, its event, and the Day button it is elsewhere.
+day-spec = "0.*"
+day-pieces = "0.*"
+linkme = "0.3"
+day-toolkit-uikit = { version = "0.*", optional = true }
+day-toolkit-appkit = { version = "0.*", optional = true }
+objc2 = { version = "0.6", optional = true }
+objc2-foundation = { version = "0.3", optional = true }
+objc2-ui-kit = { version = "0.3", optional = true, features = ["UIView", "UIResponder"] }
+objc2-app-kit = { version = "0.3", optional = true, features = ["NSView", "NSResponder"] }
+block2 = { version = "0.6", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"

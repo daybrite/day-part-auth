@@ -19,6 +19,10 @@ The first version.
   claims against the client and the request.
 - New: Sign in with Apple (`apple`) through `ASAuthorizationController`, with the credential state
   check; Google (`google`) through Credential Manager and the Google ID library on Android.
+- New: the Sign in with Apple button (`apple::sign_in_button`): Apple's
+  `ASAuthorizationAppleIDButton` on iOS and macOS, with its phrase and style, and a prominent Day
+  button on every other platform. The crate now carries a piece, with `uikit` and `appkit`
+  features for its renderers.
 - New: passkeys (`passkeys`): WebAuthn JSON in, credential JSON out, on iOS 16 and macOS 13, Android
   (Credential Manager), the web (`navigator.credentials`) and Windows (`webauthn.dll`).
 - New: the demo provider (`demo_provider`, feature `demo-provider`): a small OpenID Connect

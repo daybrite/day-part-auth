@@ -289,3 +289,340 @@ mod tests {
         assert_eq!(rx.recv().ok(), Some(Err(AuthError::Unsupported)));
     }
 }
+
+// ---------------------------------------------------------------------------
+// The Sign in with Apple button
+// ---------------------------------------------------------------------------
+
+/// The piece kind of [`SignInButton`] where it is Apple's own control.
+pub const BUTTON_KIND: &str = "day.part.auth.apple-button";
+
+/// What the button says: the phrases Apple's button offers, each in the person's language.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonLabel {
+    /// "Sign in with Apple".
+    #[default]
+    SignIn,
+    /// "Continue with Apple".
+    Continue,
+    /// "Sign up with Apple".
+    SignUp,
+}
+
+impl ButtonLabel {
+    /// `ASAuthorizationAppleIDButtonType`.
+    #[cfg_attr(
+        not(any(
+            all(feature = "uikit", target_os = "ios"),
+            all(feature = "appkit", target_os = "macos")
+        )),
+        expect(dead_code, reason = "only the Apple renderers read the native value")
+    )]
+    fn native(self) -> isize {
+        match self {
+            ButtonLabel::SignIn => 0,
+            ButtonLabel::Continue => 1,
+            ButtonLabel::SignUp => 2,
+        }
+    }
+}
+
+/// How the button is drawn, from the styles Apple's guidelines allow.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonStyle {
+    /// Black in light mode and white in dark mode, chosen when the button is created.
+    #[default]
+    Automatic,
+    /// White text on black.
+    Black,
+    /// Black text on white, for a dark background.
+    White,
+    /// Black text on white with a black outline, for a white or light background.
+    WhiteOutline,
+}
+
+impl ButtonStyle {
+    /// `ASAuthorizationAppleIDButtonStyle` for `dark` mode.
+    #[cfg_attr(
+        not(any(
+            all(feature = "uikit", target_os = "ios"),
+            all(feature = "appkit", target_os = "macos")
+        )),
+        expect(dead_code, reason = "only the Apple renderers read the native value")
+    )]
+    fn native(self, dark: bool) -> isize {
+        match self {
+            ButtonStyle::Automatic if dark => 0,
+            ButtonStyle::White => 0,
+            ButtonStyle::WhiteOutline => 1,
+            ButtonStyle::Automatic | ButtonStyle::Black => 2,
+        }
+    }
+}
+
+/// [`SignInButton`]'s props where it is Apple's own control.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ButtonProps {
+    pub label: ButtonLabel,
+    pub style: ButtonStyle,
+}
+
+/// What can change on a realized [`SignInButton`]: nothing. Apple's button takes its phrase and
+/// style when it is created, and a page that wants another one builds another button.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ButtonPatch {}
+
+/// Whether [`SignInButton`] is Apple's own control here: on iOS and macOS, built with the
+/// `uikit` or `appkit` feature that `day build` turns on. Elsewhere it is a Day button.
+pub fn button_support() -> Support {
+    if cfg!(any(
+        all(feature = "uikit", target_os = "ios"),
+        all(feature = "appkit", target_os = "macos")
+    )) {
+        Support::Native
+    } else {
+        Support::Unsupported
+    }
+}
+
+/// The Sign in with Apple button: `ASAuthorizationAppleIDButton` on iOS and macOS, which draws
+/// Apple's logo and phrase in the person's language at the size it is given, as Apple's
+/// guidelines require of an app that offers Sign in with Apple. Pressing it runs `action`,
+/// which usually calls [`sign_in`].
+///
+/// Everywhere else it is a prominent Day button showing `label`, so one page builds on every
+/// platform; Apple's native sheet exists only on its own platforms ([`support`]).
+///
+/// ```no_run
+/// # use day_part_auth::apple::{self, SignInWithApple};
+/// # fn page(title: &'static str) -> impl day_core::Piece {
+/// apple::sign_in_button(title, || {
+///     day_core::task(async {
+///         let _ = apple::sign_in(SignInWithApple::new()).await;
+///     });
+/// })
+/// # }
+/// ```
+pub fn sign_in_button<M>(
+    label: impl day_pieces::IntoText<M>,
+    action: impl Fn() + 'static,
+) -> SignInButton {
+    let action: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(action);
+    let pressed = action.clone();
+    SignInButton {
+        props: ButtonProps::default(),
+        fallback: day_pieces::button(label)
+            .prominent()
+            .action(move || pressed()),
+        action,
+    }
+}
+
+/// See [`sign_in_button`].
+#[must_use]
+pub struct SignInButton {
+    props: ButtonProps,
+    fallback: day_pieces::Button,
+    action: std::rc::Rc<dyn Fn()>,
+}
+
+impl SignInButton {
+    /// The phrase Apple's button shows. The fallback button keeps the app's own label.
+    pub fn label(mut self, label: ButtonLabel) -> Self {
+        self.props.label = label;
+        self
+    }
+
+    /// How Apple's button is drawn.
+    pub fn style(mut self, style: ButtonStyle) -> Self {
+        self.props.style = style;
+        self
+    }
+}
+
+impl day_core::Piece for SignInButton {
+    fn build(self, cx: &mut day_core::BuildCx) -> day_core::RNode {
+        if button_support() != Support::Native {
+            return self.fallback.build(cx);
+        }
+        // As wide as it is offered, at the height the renderer measures.
+        let node = cx.leaf(
+            BUTTON_KIND,
+            &self.props,
+            day_core::Flex {
+                grow_w: true,
+                ..Default::default()
+            },
+        );
+        let action = self.action;
+        cx.on(node, move |ev| {
+            if matches!(ev, day_spec::Event::Pressed) {
+                action();
+            }
+        });
+        node
+    }
+}
+
+/// UIKit: `ASAuthorizationAppleIDButton`, a `UIControl` whose touch-up runs a `UIAction`.
+#[cfg(all(feature = "uikit", target_os = "ios"))]
+mod uikit_button {
+    use super::{BUTTON_KIND, ButtonPatch, ButtonProps};
+    use day_spec::{Event, NodeId};
+    use day_toolkit_uikit::Uikit;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2::{MainThreadMarker, msg_send};
+    use objc2_ui_kit::UIView;
+
+    /// `UIControlEventPrimaryActionTriggered`.
+    const PRIMARY_ACTION: usize = 1 << 13;
+    /// `UIUserInterfaceStyleDark`.
+    const DARK: isize = 2;
+    /// The height Apple's guidelines give the button beside other full-width controls.
+    const HEIGHT: f64 = 50.0;
+
+    fn make(_backend: &mut Uikit, p: &ButtonProps, id: NodeId) -> Retained<UIView> {
+        let mtm = MainThreadMarker::new().expect("UIKit realizes on the main thread");
+        let Some(cls) = AnyClass::get(c"ASAuthorizationAppleIDButton") else {
+            return UIView::new(mtm);
+        };
+        // SAFETY: UITraitCollection answers `currentTraitCollection`, whose
+        // `userInterfaceStyle` is an NSInteger; main thread.
+        let dark = unsafe {
+            let traits: *mut AnyObject = msg_send![
+                AnyClass::get(c"UITraitCollection").expect("UIKit"),
+                currentTraitCollection
+            ];
+            let style: isize = msg_send![traits, userInterfaceStyle];
+            style == DARK
+        };
+        let handler = block2::RcBlock::new(move |_: *mut AnyObject| {
+            day_spec::ffi_guard::contain((), || day_toolkit_uikit::emit(id, Event::Pressed));
+        });
+        // SAFETY: AuthenticationServices (linked by the app, see Cargo.toml) declares
+        // `+[ASAuthorizationAppleIDButton buttonWithType:style:]` taking two NSIntegers and
+        // returning a UIControl; `+[UIAction actionWithHandler:]` copies the block, and
+        // `addAction:forControlEvents:` (iOS 14, below Day's floor) retains the action.
+        unsafe {
+            let button: Option<Retained<UIView>> = msg_send![
+                cls,
+                buttonWithType: p.label.native(),
+                style: p.style.native(dark)
+            ];
+            let Some(button) = button else {
+                return UIView::new(mtm);
+            };
+            if let Some(action_cls) = AnyClass::get(c"UIAction") {
+                let action: *mut AnyObject = msg_send![action_cls, actionWithHandler: &*handler];
+                let _: () =
+                    msg_send![&*button, addAction: action, forControlEvents: PRIMARY_ACTION];
+            }
+            button
+        }
+    }
+
+    fn update(_backend: &mut Uikit, _h: &Retained<UIView>, patch: &ButtonPatch) {
+        match *patch {}
+    }
+
+    fn measure(
+        _backend: &mut Uikit,
+        _h: &Retained<UIView>,
+        p: day_spec::Proposal,
+    ) -> day_spec::Size {
+        day_spec::Size::new(p.width.unwrap_or(0.0), HEIGHT)
+    }
+
+    day_spec::renderer!(day_toolkit_uikit::RENDERERS, Uikit,
+        kind: BUTTON_KIND, props: ButtonProps, patch: ButtonPatch, make: make, update: update,
+        measure: measure);
+}
+
+/// AppKit: `ASAuthorizationAppleIDButton`, an `NSControl` whose action reaches a small target
+/// kept alive as the button's associated object (a control holds its target weakly).
+#[cfg(all(feature = "appkit", target_os = "macos"))]
+mod appkit_button {
+    use super::{BUTTON_KIND, ButtonPatch, ButtonProps};
+    use day_spec::{Event, NodeId};
+    use day_toolkit_appkit::AppKit;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+    use objc2_app_kit::NSView;
+    use objc2_foundation::NSObject;
+
+    /// The height of a regular-size macOS push button.
+    const HEIGHT: f64 = 32.0;
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "DayAppleButtonTarget"]
+        #[ivars = NodeId]
+        struct Target;
+
+        impl Target {
+            #[unsafe(method(pressed:))]
+            fn pressed(&self, _sender: *mut AnyObject) {
+                let id = *self.ivars();
+                day_spec::ffi_guard::contain((), || day_toolkit_appkit::emit(id, Event::Pressed));
+            }
+        }
+    );
+
+    /// The key the target hangs from on its button: this static's address.
+    static TARGET_KEY: u8 = 0;
+
+    fn make(_backend: &mut AppKit, p: &ButtonProps, id: NodeId) -> Retained<NSView> {
+        let mtm = MainThreadMarker::new().expect("AppKit realizes on the main thread");
+        let Some(cls) = AnyClass::get(c"ASAuthorizationAppleIDButton") else {
+            return NSView::new(mtm);
+        };
+        let dark = day_core::dark_mode();
+        let target: Retained<Target> = {
+            let this = Target::alloc(mtm).set_ivars(id);
+            // SAFETY: NSObject's `init` on a fresh allocation with its ivars set.
+            unsafe { msg_send![super(this), init] }
+        };
+        // SAFETY: AuthenticationServices (linked by the app, see Cargo.toml) declares
+        // `+[ASAuthorizationAppleIDButton buttonWithType:style:]` taking two NSIntegers and
+        // returning an NSControl, which takes a target and an action. The associated object
+        // retains the target for as long as the button lives.
+        unsafe {
+            let button: Option<Retained<NSView>> = msg_send![
+                cls,
+                buttonWithType: p.label.native(),
+                style: p.style.native(dark)
+            ];
+            let Some(button) = button else {
+                return NSView::new(mtm);
+            };
+            let _: () = msg_send![&*button, setTarget: &*target];
+            let _: () = msg_send![&*button, setAction: sel!(pressed:)];
+            objc2::ffi::objc_setAssociatedObject(
+                Retained::as_ptr(&button).cast_mut().cast(),
+                (&raw const TARGET_KEY).cast(),
+                Retained::as_ptr(&target).cast_mut().cast(),
+                objc2::ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC,
+            );
+            button
+        }
+    }
+
+    fn update(_backend: &mut AppKit, _h: &Retained<NSView>, patch: &ButtonPatch) {
+        match *patch {}
+    }
+
+    fn measure(
+        _backend: &mut AppKit,
+        _h: &Retained<NSView>,
+        p: day_spec::Proposal,
+    ) -> day_spec::Size {
+        day_spec::Size::new(p.width.unwrap_or(0.0), HEIGHT)
+    }
+
+    day_spec::renderer!(day_toolkit_appkit::RENDERERS, AppKit,
+        kind: BUTTON_KIND, props: ButtonProps, patch: ButtonPatch, make: make, update: update,
+        measure: measure);
+}
