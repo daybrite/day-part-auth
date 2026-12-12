@@ -134,8 +134,8 @@ day-build = "0.*"
 [package.metadata.day.android]
 gradle-dependencies = [
     "androidx.browser:browser:1.8.0",
-    "androidx.credentials:credentials:1.5.0",
-    "androidx.credentials:credentials-play-services-auth:1.5.0",
+    "androidx.credentials:credentials:1.6.0",
+    "androidx.credentials:credentials-play-services-auth:1.6.0",
     "com.google.android.libraries.identity.googleid:googleid:1.1.1",
 ]
 permissions = ["android.permission.INTERNET"]
