@@ -257,39 +257,6 @@ pub fn credential_state(
     async move { rx.await.unwrap_or(Err(AuthError::Cancelled)) }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn request_builder_keeps_what_it_is_given() {
-        let r = SignInWithApple::new()
-            .scopes([AppleScope::Email])
-            .nonce("n")
-            .state("s");
-        assert_eq!(r.scopes, vec![AppleScope::Email]);
-        assert_eq!(r.nonce.as_deref(), Some("n"));
-        assert_eq!(r.state.as_deref(), Some("s"));
-        assert_eq!(SignInWithApple::default().scopes.len(), 2);
-    }
-
-    /// Without the sheet, the answer is `Unsupported`, through the callback and the future alike.
-    #[test]
-    fn unsupported_hosts_answer_through_the_callback() {
-        if support() != Support::Unsupported {
-            return;
-        }
-        let (tx, rx) = std::sync::mpsc::channel();
-        start(
-            SignInWithApple::new(),
-            Box::new(move |a| {
-                let _ = tx.send(a);
-            }),
-        );
-        assert_eq!(rx.recv().ok(), Some(Err(AuthError::Unsupported)));
-    }
-}
-
 // ---------------------------------------------------------------------------
 // The Sign in with Apple button
 // ---------------------------------------------------------------------------
@@ -625,4 +592,37 @@ mod appkit_button {
     day_spec::renderer!(day_toolkit_appkit::RENDERERS, AppKit,
         kind: BUTTON_KIND, props: ButtonProps, patch: ButtonPatch, make: make, update: update,
         measure: measure);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_builder_keeps_what_it_is_given() {
+        let r = SignInWithApple::new()
+            .scopes([AppleScope::Email])
+            .nonce("n")
+            .state("s");
+        assert_eq!(r.scopes, vec![AppleScope::Email]);
+        assert_eq!(r.nonce.as_deref(), Some("n"));
+        assert_eq!(r.state.as_deref(), Some("s"));
+        assert_eq!(SignInWithApple::default().scopes.len(), 2);
+    }
+
+    /// Without the sheet, the answer is `Unsupported`, through the callback and the future alike.
+    #[test]
+    fn unsupported_hosts_answer_through_the_callback() {
+        if support() != Support::Unsupported {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        start(
+            SignInWithApple::new(),
+            Box::new(move |a| {
+                let _ = tx.send(a);
+            }),
+        );
+        assert_eq!(rx.recv().ok(), Some(Err(AuthError::Unsupported)));
+    }
 }
